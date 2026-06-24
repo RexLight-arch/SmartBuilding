@@ -1,0 +1,14 @@
+*.pro.user*
+build-*/
+debug/
+release/
+*.o
+*.obj
+*.so
+*.a
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+

@@ -1,92 +1,119 @@
-# 基于全志 T113 的可视化智慧楼宇门禁系统
+# SmartBuilding
 
-一个运行在全志 T113 Linux 开发板上的可视化智慧楼宇门禁终端。项目围绕“室外门禁端 + 室内/管理端”的真实门禁场景设计，集成人脸识别、指纹识别、密码开锁、门铃呼叫、视频预览、双向语音和门锁控制等功能。
+An embedded Linux smart access-control and video intercom system built on the Allwinner T113 SoC.
 
-> 该仓库主要用于展示嵌入式 Linux、Qt 可视化界面、音视频采集传输与多模态门禁联动能力，适合作为嵌入式软件工程方向作品集项目。
+The project models a two-terminal building entrance scenario: an outdoor access terminal handles identity verification and doorbell events, while an indoor or management terminal provides live video, two-way audio, remote control, and status feedback.
 
-## 功能特性
+## Key Features
 
-- 人脸识别开锁：基于 OpenCV Haar 级联检测人脸，使用 LBPH 完成本地人脸识别。
-- 指纹识别开锁：通过 `QSerialPort` 对接海凌指纹模块，支持指纹注册与 1:N 比对。
-- 密码开锁：基于 Qt Widgets 实现密码输入、认证与门禁流程控制。
-- 可视对讲：支持摄像头视频采集、UDP 视频推送、ALSA 音频采集与播放。
-- 门铃呼叫：监听门铃 GPIO 电平，触发远程呼叫流程。
-- 门锁控制：通过 `libgpiod` 操作 GPIO 驱动继电器开锁。
-- 多线程解耦：采集、推流、识别、音频与 UI 任务分离，降低界面卡顿。
+- Local face authentication with OpenCV Haar cascade detection and LBPH recognition
+- Fingerprint enrollment and 1:N matching through a serial fingerprint module
+- Password-based access control implemented with Qt Widgets
+- V4L2 camera capture with MMAP buffers and MJPEG frames
+- Low-latency UDP video transport with a latest-frame-first policy
+- Full-duplex audio intercom using ALSA capture and playback
+- GPIO-based doorbell input and relay door-lock control through libgpiod
+- Multithreaded separation of UI, capture, recognition, streaming, and audio tasks
 
-## 技术栈
+## Technology Stack
 
-- 开发语言：C++ / C
-- GUI 框架：Qt Widgets、Qt Designer、QtConcurrent
-- 嵌入式平台：Allwinner T113、Linux
-- 图像处理：OpenCV、Haar、LBPH
-- 音视频：V4L2、MJPEG、ALSA、UDP
-- 硬件通信：QSerialPort、GPIO、libgpiod
-- 并发模型：QThread、POSIX Thread、QtConcurrent
+| Area | Technologies |
+| --- | --- |
+| Platform | Allwinner T113, Embedded Linux |
+| Languages | C++, C |
+| GUI | Qt 5, Qt Widgets, Qt Designer, QtConcurrent |
+| Computer vision | OpenCV, Haar cascade, LBPH |
+| Video | V4L2, MMAP, MJPEG, UDP |
+| Audio | ALSA, UDP |
+| Device interfaces | QSerialPort, GPIO, libgpiod |
+| Concurrency | QThread, pthread, QtConcurrent |
 
-## 系统架构
+## System Architecture
 
 ```text
-摄像头 ── V4L2/MMAP ──┐
-指纹模块 ─ QSerialPort ├── T113 + Linux + Qt ── TCP/UDP ── 室内/管理端
-门铃/门锁 ─ GPIO ──────┤
-麦克风/扬声器 ─ ALSA ──┘
+Camera -------- V4L2 / MMAP ----+
+Fingerprint --- QSerialPort -----+
+Doorbell/Lock - GPIO/libgpiod ----+--> T113 + Linux + Qt --> TCP/UDP --> Indoor terminal
+Mic/Speaker --- ALSA ------------+
+Face Engine --- OpenCV -----------+
 ```
 
-## 项目结构
+The application is divided into presentation, authentication, device-control, and audio/video communication layers. Time-consuming operations run outside the GUI event loop and publish results back to the interface through Qt signals and slots.
+
+## Engineering Highlights
+
+### Camera pipeline
+
+The camera module uses the V4L2 streaming API and memory-mapped buffers instead of repeated blocking reads. The main sequence is:
+
+```text
+VIDIOC_REQBUFS -> VIDIOC_QUERYBUF -> mmap
+-> VIDIOC_QBUF -> VIDIOC_STREAMON
+-> VIDIOC_DQBUF -> process frame -> VIDIOC_QBUF
+```
+
+MJPEG frames are passed to the preview and transport stages. When the consumer cannot keep up with the camera, stale frames are discarded so that real-time viewing is not replaced by an ever-growing delay.
+
+### Fingerprint protocol
+
+The fingerprint module is connected through `QSerialPort` at 57600 baud, 8N1. The implementation handles command construction, checksum calculation, acknowledgements, enrollment, and 1:N identification.
+
+### Audio intercom
+
+Capture and playback run in separate ALSA threads. Audio is packetized in 20 ms units and transported over UDP. Buffered stale packets are cleared when playback starts to reduce accumulated latency.
+
+## Measured Results
+
+The following values were recorded in the project integration environment. Results vary with camera hardware, network conditions, compiler options, and board load.
+
+| Metric | Result |
+| --- | --- |
+| Single-frame capture latency | Reduced from about 520 ms to 130 ms |
+| End-to-end video latency | About 220 ms on the test LAN |
+| Audio latency | About 128 ms |
+
+## Repository Layout
 
 ```text
 .
 └── smartpronew/
-    ├── camera/        # 摄像头采集、视频编码与 UDP 推送
-    ├── managers/      # 人脸、指纹、密码、音频等业务管理模块
-    ├── pcm/           # 语音提示资源
-    ├── pics/          # UI 图片资源
-    ├── *.ui           # Qt Designer 界面文件
-    └── smartpro.pro   # qmake 工程文件
+    ├── camera/        # V4L2 capture and video transport
+    ├── managers/      # Face, fingerprint, password, and audio managers
+    ├── pcm/           # Audio prompt resources
+    ├── pics/          # UI assets
+    ├── *.ui           # Qt Designer forms
+    └── smartpro.pro   # qmake project
 ```
 
-## 快速开始
+## Build and Deployment
 
-### 1. 准备环境
+### Prerequisites
 
-需要准备适配 T113 开发板的 Linux SDK、交叉编译工具链和 Qt 运行环境，并安装或交叉编译以下依赖：
-
-- Qt 5
+- A Linux SDK and cross-compilation toolchain for the target T113 board
+- Qt 5 with the required Widgets, Network, SerialPort, and Concurrent modules
 - OpenCV
-- ALSA
+- ALSA development libraries
 - libgpiod
 
-### 2. 修改工程配置
+### Configuration
 
-根据自己的 SDK 和开发板环境修改：
+Before building, update the following items for the target board:
 
-- `smartpronew/smartpro.pro`：头文件、库路径、交叉编译相关配置。
-- `smartpronew/widget.h`：服务端 IP、设备 IP 等网络配置。
-- 摄像头、串口、GPIO、人脸模型等硬件相关路径。
+- Include paths, library paths, and toolchain settings in `smartpronew/smartpro.pro`
+- Device and server addresses in `smartpronew/widget.h`
+- Camera, serial-port, GPIO, audio-device, and face-model paths
 
-### 3. 编译部署
+### Build
 
-可以使用 Qt Creator 打开 `smartpronew/smartpro.pro` 构建，也可以使用 qmake/make 进行交叉编译。编译完成后，将可执行程序和 `pcm` 等资源目录一并部署到目标板运行。
+Open `smartpronew/smartpro.pro` in Qt Creator or build it with the target qmake toolchain. Deploy the executable together with the required shared libraries and resource directories such as `pcm` and `pics`.
 
-## 联调记录
+## Current Limitations
 
-以下数据来自项目联调环境，仅用于说明优化方向，实际表现会受到摄像头、网络、编译参数和硬件负载影响。
+- Haar/LBPH authentication does not provide production-grade liveness detection.
+- The custom UDP media transport prioritizes low latency and does not provide the reliability or congestion control of RTP/WebRTC.
+- Hardware paths and GPIO assignments are board-specific and must be adapted for other platforms.
+- Production deployment should add credential hashing, access control, encrypted transport, audit logs, and fault recovery.
 
-| 指标 | 联调结果 |
-| --- | --- |
-| 单帧采集延迟 | 约 520 ms 优化至 130 ms |
-| 视频端到端延迟 | 约 220 ms |
-| 音频延迟 | 约 128 ms |
+## Project Scope
 
-主要优化方式包括 V4L2 MMAP 采集、仅保留最新视频帧、丢弃陈旧 UDP 数据包，以及将采集、识别和推流任务并行化。
-
-## 截图与演示
-
-后续可在此处补充实物接线图、Qt 界面截图和门禁开锁演示视频链接。
-
-## 注意事项
-
-- 默认密码和本地测试配置仅用于项目演示，正式部署应使用加盐哈希、权限分级和审计日志。
-- GPIO、串口、摄像头设备名与具体开发板有关，移植到其他硬件时需要重新适配。
-- 本项目为课程/作品集性质工程，部分路径和设备参数保留了硬件联调特征。
+This repository is a portfolio and engineering-prototype project. It demonstrates embedded Linux application development, device integration, multithreaded Qt design, multimedia processing, and end-to-end hardware/software debugging.
